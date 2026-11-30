@@ -117,6 +117,28 @@ I.Settings.registerGroup {
     },
 }
 
+-- The map in the inventory (Tab) screen. Sizes and positions are fractions of the screen.
+I.Settings.registerGroup {
+    key = 'SettingsNGLAInventoryMap',
+    page = 'NGLA',
+    l10n = 'NGLA',
+    name = 'inventoryMapGroup',
+    permanentStorage = true,
+    order = 4,
+    settings = {
+        { key = 'enabled', renderer = 'checkbox', default = true,
+          name = 'invMapEnabled', description = 'invMapEnabledDesc' },
+        { key = 'width', renderer = 'number', default = 0.36, argument = { min = 0.15, max = 0.9 },
+          name = 'invMapWidth', description = 'invMapWidthDesc' },
+        { key = 'height', renderer = 'number', default = 0.37, argument = { min = 0.15, max = 0.9 },
+          name = 'invMapHeight', description = 'invMapHeightDesc' },
+        { key = 'posX', renderer = 'number', default = 0.63, argument = { min = 0, max = 1 },
+          name = 'invMapPosX', description = 'invMapPosXDesc' },
+        { key = 'posY', renderer = 'number', default = 0.015, argument = { min = 0, max = 1 },
+          name = 'invMapPosY', description = 'invMapPosYDesc' },
+    },
+}
+
 return {
     engineHandlers = {
         onKeyPress = function(key)

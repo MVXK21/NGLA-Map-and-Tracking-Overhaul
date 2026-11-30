@@ -22,7 +22,7 @@ sys.path.insert(0, str(REPO / "tools" / "generator"))
 import build      # noqa: E402
 import extract    # noqa: E402
 
-VERSION = "1.1.0"
+VERSION = "1.2.0"
 MOD_NAME = "NGLA Map and Tracking Overhaul"
 PROFILES = [("vanilla", "Vanilla"), ("tr", "TR"), ("tr-pc-shotn", "TR-PC-SHotN")]
 

@@ -112,6 +112,12 @@ Always blocked in combat, while over-encumbered, and when the game has teleporti
   actors (`actor.lua`), then `global.lua` teleports the player and followers and advances time.
 - Visited places are recorded in the save from the moment 1.1.0 is installed.
 
+## Inventory map (1.2.0)
+
+The map in the Tab screen can be turned off, resized and moved (`SettingsNGLAInventoryMap`, fractions of the
+screen, kept on screen). Turned off, `show()` simply keeps the window hidden. A changed size rebuilds the window
+the next time it opens.
+
 ## Controller (1.1.0)
 
 A selects, X pins, B closes the popup then the map, right stick zooms (real time, because paused frames

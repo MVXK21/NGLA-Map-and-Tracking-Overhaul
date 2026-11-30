@@ -2,7 +2,7 @@
 --
 -- Replaces the built-in Map window.
 --   M            open the map on its own (full size); M again closes it (key and pad button are settings)
---   Tab menu     compact map in the built-in map's usual spot
+--   Tab menu     compact map in the built-in map's usual spot (size, place and on/off are settings)
 --   drag         pan                 mouse wheel   zoom
 --   left-click   a location: popup with Fast Travel and Mark (just Mark if fast travel is off)
 --   right-click  drop a pin on empty map / remove a pin
@@ -23,6 +23,7 @@ local I = require('openmw.interfaces')
 local trackingSettings = storage.playerSection('SettingsNGLATracking')
 local travelSettings = storage.playerSection('SettingsNGLAFastTravel')
 local controlSettings = storage.playerSection('SettingsNGLAControls')
+local inventoryMapSettings = storage.playerSection('SettingsNGLAInventoryMap')
 
 local data = require('scripts.NGLA.generated.data')
 
@@ -68,9 +69,31 @@ local STICK_ZOOM_INTERVAL = 0.05  -- seconds between map redraws while zooming
 local LAYOUTS = {
     -- M: centred, large
     full = { relativePosition = v2(0.5, 0.5), anchor = v2(0.5, 0.5), w = 0.62, h = 0.72 },
-    -- Tab menu: the built-in map window's default place (settings.cfg "map x/y/w/h")
-    compact = { relativePosition = v2(0.63, 0.015), anchor = v2(0, 0), w = 0.36, h = 0.37 },
+    -- the Tab menu's map comes from the Inventory Map settings: see compactLayout()
 }
+
+local function setting(section, key, default, lo, hi)
+    local v = tonumber(section:get(key)) or default
+    return math.max(lo, math.min(hi, v))
+end
+
+-- the inventory (Tab) map's size and place, kept fully on screen
+local function compactLayout()
+    local w = setting(inventoryMapSettings, 'width', 0.36, 0.15, 0.9)
+    local h = setting(inventoryMapSettings, 'height', 0.37, 0.15, 0.9)
+    local x = math.min(setting(inventoryMapSettings, 'posX', 0.63, 0, 1), 1 - w)
+    local y = math.min(setting(inventoryMapSettings, 'posY', 0.015, 0, 1), 1 - h)
+    return { relativePosition = v2(x, y), anchor = v2(0, 0), w = w, h = h }
+end
+
+local function layoutFor(which)
+    return which == 'compact' and compactLayout() or LAYOUTS[which]
+end
+
+-- identifies a layout, so a changed setting rebuilds the window
+local function layoutKey(L)
+    return string.format('%.4f,%.4f,%.4f,%.4f', L.relativePosition.x, L.relativePosition.y, L.w, L.h)
+end
 
 local COLOR_ENTRANCE = rgb(0.86, 0.22, 0.18)
 local COLOR_LANDMARK = rgb(1.0, 0.85, 0.2)
@@ -116,6 +139,7 @@ local pendingClose, typedM = false, false
 local clearCheckTimer = 0
 
 local root, mapLayer, resultsEl, popupEl
+local builtLayout = nil            -- layoutKey of the window as built
 local header, placeholder
 local viewSize
 local shownMarkers = {}            -- markers drawn in the last build, for hit testing
@@ -695,7 +719,8 @@ local function destroyWindow()
 end
 
 local function createWindow(which)
-    local L = LAYOUTS[which]
+    local L = layoutFor(which)
+    builtLayout = layoutKey(L)
     local screen = ui.screenSize()
     local W = math.floor(screen.x * L.w)
     local H = math.floor(screen.y * L.h)
@@ -867,7 +892,16 @@ end
 local function show()
     local which = openSolo and 'full' or 'compact'
     openSolo = false
-    if root and mode ~= which then destroyWindow() end
+    if which == 'compact' and inventoryMapSettings:get('enabled') == false then
+        -- the inventory screen without a map
+        if root then
+            root.layout.props.visible = false
+            root:update()
+        end
+        visible = false
+        return
+    end
+    if root and (mode ~= which or layoutKey(layoutFor(which)) ~= builtLayout) then destroyWindow() end
     if not root then createWindow(which) end
     visible = true
     press, highlight, hoverText = nil, nil, nil

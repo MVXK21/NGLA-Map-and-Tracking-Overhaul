@@ -27,8 +27,8 @@ compass points you there.
   turns with each interior's own north.
 - **Your position** on the map, with the direction you're facing.
 - **Settings:** compass size and position, label, how many destinations to track, stop tracking on
-  arrival, fast travel (on/off, time cost, visited places only), and the full map's key and controller
-  button.
+  arrival, fast travel (on/off, time cost, visited places only), the full map's key and controller
+  button, and the inventory map (on/off, size, position).
 
 ## Requirements
 
