@@ -14,6 +14,7 @@ local self = require('openmw.self')
 local camera = require('openmw.camera')
 local storage = require('openmw.storage')
 local async = require('openmw.async')
+local types = require('openmw.types')
 local I = require('openmw.interfaces')
 
 local interiors = require('scripts.NGLA.generated.interiors')
@@ -167,7 +168,9 @@ end
 
 local function onFrame()
     if dirty then build() end
+    -- like the vanilla minimap, only once character creation is finished
     local show = settings:get('enabled') ~= false and I.UI.isHudVisible() and I.UI.getMode() == nil
+        and types.Player.isCharGenFinished(self.object)
     setVisible(show)
     if not show then return end
 

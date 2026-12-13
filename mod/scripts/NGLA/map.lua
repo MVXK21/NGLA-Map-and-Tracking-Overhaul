@@ -26,6 +26,9 @@ local controlSettings = storage.playerSection('SettingsNGLAControls')
 local inventoryMapSettings = storage.playerSection('SettingsNGLAInventoryMap')
 
 local data = require('scripts.NGLA.generated.data')
+local inputGuard = require('scripts.NGLA.input_guard')
+
+local searchFocused = false        -- the search box has the keyboard: hotkeys are blocked
 
 local v2 = util.vector2
 local rgb = util.color.rgb
@@ -51,6 +54,12 @@ local function mapButton()
     local name = controlSettings:get('mapButton')
     if not name or name == 'padNone' then return nil end
     return input.CONTROLLER_BUTTON[name:sub(4)]
+end
+
+-- The vanilla map stays locked during character creation. OpenMW only asks a
+-- replaced window whether the current screen includes it, so check ourselves.
+local function charGenDone()
+    return types.Player.isCharGenFinished(self.object)
 end
 
 local function maxTracked()
@@ -763,6 +772,8 @@ local function createWindow(which)
             position = v2(W - SEARCH_W - 2, 4), size = v2(SEARCH_W - 6, 20),
         },
         events = {
+            focusGain = async:callback(function() searchFocused = true end),
+            focusLoss = async:callback(function() searchFocused = false end),
             textChanged = async:callback(function(text)
                 searchText = text
                 searchBox.props.text = text   -- keep the layout in sync if the window re-renders
@@ -892,8 +903,8 @@ end
 local function show()
     local which = openSolo and 'full' or 'compact'
     openSolo = false
-    if which == 'compact' and inventoryMapSettings:get('enabled') == false then
-        -- the inventory screen without a map
+    if not charGenDone() or (which == 'compact' and inventoryMapSettings:get('enabled') == false) then
+        -- no map yet (character creation), or the inventory screen without a map
         if root then
             root.layout.props.visible = false
             root:update()
@@ -924,6 +935,7 @@ local function hide()
     if popupLoc then popupHiddenFrame = frameCount end
     closePopup()
     visible = false
+    searchFocused = false
     press = nil
     mouseOff = nil
     if root then
@@ -1003,6 +1015,7 @@ end
 local function onControllerButtonPress(id)
     local BUTTON = input.CONTROLLER_BUTTON
     if id == mapButton() then
+        if not charGenDone() then return end
         local current = I.UI.getMode()
         if current == nil then
             openSolo = true
@@ -1073,7 +1086,8 @@ local function updateController()
 end
 
 local function onKeyPress(key)
-    if key.code ~= mapKey() then return end
+    inputGuard.onKeyPress()
+    if key.code ~= mapKey() or not charGenDone() then return end
     local current = I.UI.getMode()
     if current == nil then
         openSolo = true
@@ -1086,6 +1100,10 @@ end
 
 local function onFrame(dt)
     frameCount = frameCount + 1
+    -- block game and other mods' hotkeys while typing a search, or on the full map;
+    -- not for the small map in the inventory screen, where other hotkeys must still work
+    inputGuard.setBlocked(visible and (searchFocused or mode == 'full'))
+    inputGuard.onFrame()
     updateController()
     if pendingClose then
         if not typedM and visible then I.UI.removeMode('Interface') end

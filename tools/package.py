@@ -22,7 +22,7 @@ sys.path.insert(0, str(REPO / "tools" / "generator"))
 import build      # noqa: E402
 import extract    # noqa: E402
 
-VERSION = "1.2.0"
+VERSION = "1.2.1"
 MOD_NAME = "NGLA Map and Tracking Overhaul"
 PROFILES = [("vanilla", "Vanilla"), ("tr", "TR"), ("tr-pc-shotn", "TR-PC-SHotN")]
 
@@ -35,6 +35,7 @@ STATIC = [
     "scripts/NGLA/global.lua",
     "scripts/NGLA/actor.lua",
     "scripts/NGLA/menu.lua",
+    "scripts/NGLA/input_guard.lua",
     "textures/NGLA/compass",
     "textures/NGLA/icons",
 ]
