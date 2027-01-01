@@ -25,6 +25,8 @@ import time
 from dataclasses import asdict
 from pathlib import Path
 
+import cyrodiil
+import esm4
 import extract
 import render
 import vfs
@@ -42,6 +44,11 @@ def build(profile: str, paths: list[Path], cfg: Path, px: int = 64,
     """
     t0 = time.time()
     data_dirs = extract.read_openmw_cfg(cfg)
+    # masters in Oblivion's format are lands of their own, not part of Morrowind's map
+    other = [p for p in paths if esm4.is_esm4(p)]
+    paths = [p for p in paths if p not in other]
+    if mod_dir is not None:
+        build_lands(other, data_dirs, cfg, mod_dir, log)
     log("Loading:")
     world = extract.load_world(paths, log=log)
     log(f"Merged: {len(world.cells)} cells, {len(world.land)} land records ({time.time() - t0:.1f}s)")
@@ -113,6 +120,19 @@ def build(profile: str, paths: list[Path], cfg: Path, px: int = 64,
         result["tiles"] = r["tiles"]
     log(f"Done in {time.time() - t0:.1f}s")
     return result
+
+
+def build_lands(masters: list[Path], data_dirs: list[Path], cfg: Path, mod_dir: Path, log=print) -> int:
+    """Maps of the lands besides Morrowind's that NGLA knows. Returns how many were built."""
+    n = 0
+    for p in masters:
+        if p.name.lower() == cyrodiil.MASTER.lower():
+            log("Cyrodiil:")
+            cyrodiil.build(p, vfs.VFS(data_dirs, vfs.read_archives(cfg)), mod_dir, log)
+            n += 1
+        else:
+            log(f"Skipping {p.name}: NGLA has no map for this land")
+    return n
 
 
 def main():

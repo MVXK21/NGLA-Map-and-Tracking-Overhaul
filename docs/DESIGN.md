@@ -112,6 +112,24 @@ Always blocked in combat, while over-encumbered, and when the game has teleporti
   actors (`actor.lua`), then `global.lua` teleports the player and followers and advances time.
 - Visited places are recorded in the save from the moment 1.1.0 is installed.
 
+## Lands (next release)
+
+NGLA can show more than one land. `lands.lua` works out which one the player is in from the cell's worldspace, and
+`map.lua` swaps in that land's map, places and tiles. Remembered positions, tracked places, pins and visited places
+are kept per land. A land besides Morrowind's is a data folder, `scripts/NGLA/lands/<key>/`, used only if its master is
+loaded.
+
+**Cyrodiil** (the author's *Cyrodiil for OpenMW*, `CyrodiilWorld.esm`, Oblivion's file format): `tools/generator/esm4.py`
+reads the format, `cyrodiil.py` builds the land. Since version 0.7 of that mod the walled cities stand in the province itself.
+The generator reads the mod's `scripts/cyrodiil/cities.lua` for the squares each city covers, and gives every city and
+Imperial City district one marker with a size (`r`): arriving within it counts as reaching the city. The Imperial City's
+districts are told apart by their side of the palace, because their squares overlap. In older versions the cities are
+worldspaces that share the province's coordinates: places then carry the number of their world (`w`), and the compass
+leads through the city gates. `map.lua` moves tracked places of an old save to where the new map has them. Forests are painted from the placed trees, and land past the province border is faded.
+
+**Never publish this land's output.** It is derived from Oblivion's data. Players build it on their own PC with the
+generator (`--cyrodiil-only` leaves the Morrowind map alone).
+
 ## Inventory map (1.2.0)
 
 The map in the Tab screen can be turned off, resized and moved (`SettingsNGLAInventoryMap`, fractions of the

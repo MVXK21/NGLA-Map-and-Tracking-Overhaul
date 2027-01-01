@@ -51,7 +51,7 @@ LOGICAL_PX = 32            # map-space pixels per cell on the Lua side (zoom lev
 LEVEL_PX = (64, 32, 16, 8)  # tile pyramid: pixels per cell of each level, finest first
 
 
-def _write_tiles(tex_dir: Path, img, px: int) -> list[tuple[int, int]]:
+def _write_tiles(tex_dir: Path, img, px: int, empty=OCEAN_RGB) -> list[tuple[int, int]]:
     from PIL import Image
     a = np.asarray(img)
     cols = -(-img.width // TILE)
@@ -60,10 +60,10 @@ def _write_tiles(tex_dir: Path, img, px: int) -> list[tuple[int, int]]:
     for r in range(rows):
         for c in range(cols):
             part = a[r * TILE:(r + 1) * TILE, c * TILE:(c + 1) * TILE]
-            if (part == OCEAN_RGB).all():
+            if (part == empty).all():
                 continue
             full = np.empty((TILE, TILE, 3), np.uint8)
-            full[:] = OCEAN_RGB
+            full[:] = empty
             full[:part.shape[0], :part.shape[1]] = part
             Image.fromarray(full).save(tex_dir / f"t{px}_{c}_{r}.png", optimize=True)
             tiles.append((c, r))
@@ -100,24 +100,26 @@ def export_gates(mod_dir: Path, rules: list) -> dict:
     return {"gates": len(rules)}
 
 
-def export(mod_dir: Path, img, frame, locations, profile: str, content: list[str]) -> dict:
-    """img is the map at frame.px pixels per cell (64 for a release build); lower
-    levels of the pyramid are averaged down from it."""
-    tex_dir = mod_dir / "textures" / "NGLA" / "map"
+def write_pyramid(tex_dir: Path, img, frame, empty=OCEAN_RGB) -> list[tuple[int, list]]:
+    """Write every level's tiles; returns [(px per cell, [(col, row), ...]), ...], finest first."""
     if tex_dir.exists():
         shutil.rmtree(tex_dir)
     tex_dir.mkdir(parents=True)
-
     levels = []
-    total = 0
     for px in LEVEL_PX:
         if px > frame.px or frame.px % px:
             continue
         level_img = img if px == frame.px else img.reduce(frame.px // px)
         level_img = draw_roads(level_img, frame)    # roads are drawn per level, so they stay crisp
-        tiles = _write_tiles(tex_dir, level_img, px)
-        total += len(tiles)
-        levels.append((px, tiles))
+        levels.append((px, _write_tiles(tex_dir, level_img, px, empty)))
+    return levels
+
+
+def export(mod_dir: Path, img, frame, locations, profile: str, content: list[str]) -> dict:
+    """img is the map at frame.px pixels per cell (64 for a release build); lower
+    levels of the pyramid are averaged down from it."""
+    levels = write_pyramid(mod_dir / "textures" / "NGLA" / "map", img, frame)
+    total = sum(len(tiles) for _, tiles in levels)
 
     scale = LOGICAL_PX / frame.px
     lines = [

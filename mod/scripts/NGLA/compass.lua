@@ -17,7 +17,7 @@ local async = require('openmw.async')
 local types = require('openmw.types')
 local I = require('openmw.interfaces')
 
-local interiors = require('scripts.NGLA.generated.interiors')
+local lands = require('scripts.NGLA.lands')
 
 local v2 = util.vector2
 local rgb = util.color.rgb
@@ -27,7 +27,7 @@ local settings = storage.playerSection('SettingsNGLACompass')
 
 -- ------------------------------------------------------------------ constants
 
-local ANCHOR = v2(0.5, 0.4)
+local ANCHOR_Y = 0.4                              -- share of the frame's height above its position
 local TEX = 'textures/NGLA/compass/'
 local LETTER_COLOR = rgb(1, 1, 1)
 local FRAME_COLOR = rgb(1, 0.8, 0.4)
@@ -37,6 +37,9 @@ local UNITS_TO_M = 0.01428                        -- Morrowind: roughly 70 units
 -- Sign applied to NorthMarker rotation when turning the strip inside interiors.
 -- Only affects the N/E/S/W letters indoors; the markers don't use it.
 local NORTH_SIGN = 1
+
+-- Indoors: how much farther (game units) a door on the wrong side of a city wall counts
+local WRONG_SIDE = 6000
 
 local function tex(name) return ui.texture { path = TEX .. name } end
 local stripTile = tex('compass.png')
@@ -67,6 +70,7 @@ local function build()
     COMPASS_W, COMPASS_H = math.floor(420 * scale), math.floor(28 * scale)
     STRIP_W = math.floor(2048 * scale)            -- the strip texture covers 360 degrees, N at x = 0
     local FRAME_W, FRAME_H = math.floor(520 * scale), math.floor(68 * scale)
+    local LABEL_H = math.max(16, math.floor(22 * scale))
     MARKER_W, MARKER_H = math.floor(14 * scale), math.floor(21 * scale)
 
     strip = ui.create {
@@ -93,14 +97,18 @@ local function build()
         props = {
             text = '', textSize = math.max(10, math.floor(16 * scale)), textColor = LABEL_COLOR,
             textShadow = true,
-            relativePosition = v2(0.5, 1), anchor = v2(0.5, 0), position = v2(0, 2),
+            relativePosition = v2(0.5, 0), anchor = v2(0.5, 0), position = v2(0, FRAME_H - math.floor(8 * scale)),
         },
     }
 
     root = ui.create {
         layer = 'HUD',
         type = ui.TYPE.Widget,
-        props = { relativePosition = position, anchor = ANCHOR, size = v2(FRAME_W, FRAME_H), visible = false },
+        props = {
+            relativePosition = position, visible = false,
+            -- tall enough for the label: whatever sticks out of its parent isn't drawn
+            size = v2(FRAME_W, FRAME_H + LABEL_H), anchor = v2(0.5, ANCHOR_Y * FRAME_H / (FRAME_H + LABEL_H)),
+        },
         content = ui.content {
             { type = ui.TYPE.Image, props = { resource = backgroundTex, size = v2(FRAME_W, FRAME_H) } },
             {
@@ -135,24 +143,36 @@ local function cellKey(cell)
     return (cell.name or ''):lower()
 end
 
--- Where to point for a destination at world (tx, ty), from the current cell.
--- Returns x, y in the current cell's coordinates, and whether that's an exit door.
-local function aimPoint(cell, tx, ty)
-    if cell.isExterior then return tx, ty, false end
-    if cell:hasTag('QuasiExterior') then return nil end
+-- Where to point for a tracked destination, from the current cell. Returns x, y in
+-- the current cell's coordinates, and what that is if not the place itself:
+-- 'exit' = a door on the way out, 'gate' = a gate between a land and its walled cities.
+local function aimPoint(cell, land, world, dest)
+    local tx, ty = dest.x, dest.y
+    if cell.isExterior then
+        if not world then return nil end       -- outdoors, but not on this map
+        if land.worlds and not dest.pin and dest.world ~= world then
+            local p = self.position
+            local gx, gy = lands.gateTowards(land, world, dest.world, p.x, p.y, tx, ty)
+            if gx then return gx, gy, 'gate' end
+        end
+        return tx, ty
+    end
+    if not land.worlds and cell:hasTag('QuasiExterior') then return nil end
+    local interiors = land.interiors
     local key = cellKey(cell)
     local outs = interiors.exits[key]
     if outs then
         local best, bestD
         for _, o in ipairs(outs) do
             local dx, dy = o[3] - tx, o[4] - ty
-            local d = dx * dx + dy * dy
+            local d = math.sqrt(dx * dx + dy * dy)
+            if o[5] and not dest.pin and o[5] ~= dest.world then d = d + WRONG_SIDE end
             if not bestD or d < bestD then best, bestD = o, d end
         end
-        return best[1], best[2], true
+        return best[1], best[2], 'exit'
     end
     local r = interiors.route[key]
-    if r then return r[1], r[2], true end
+    if r then return r[1], r[2], 'exit' end
     return nil
 end
 
@@ -176,12 +196,13 @@ local function onFrame()
 
     local cell = self.cell
     if not cell then return end
+    local land, world = lands.of(cell)
     local yaw = camera.getYaw()
 
     -- strip
     local stripYaw = yaw
-    if not cell.isExterior then
-        stripYaw = yaw - NORTH_SIGN * (interiors.north[cellKey(cell)] or 0)
+    if land and not cell.isExterior then
+        stripYaw = yaw - NORTH_SIGN * (land.interiors.north[cellKey(cell)] or 0)
     end
     local t = (stripYaw / TAU) % 1
     strip.layout.props.position = v2(math.floor(-(t * STRIP_W) - STRIP_W + COMPASS_W / 2), 0)
@@ -193,7 +214,8 @@ local function onFrame()
     local tracked = I.NGLA and I.NGLA.getTracked() or {}
     local pos = self.position
     for _, dest in ipairs(tracked) do
-        local ax, ay, viaExit = aimPoint(cell, dest.x, dest.y)
+        local ax, ay, via
+        if land then ax, ay, via = aimPoint(cell, land, world, dest) end
         if ax then
             local dx, dy = ax - pos.x, ay - pos.y
             local rel = wrap(math.atan2(dx, dy) - yaw)
@@ -214,8 +236,8 @@ local function onFrame()
             -- label: the destination nearest the middle of the compass
             if showLabel and (not labelRel or math.abs(rel) < labelRel) then
                 labelRel = math.abs(rel)
-                if viaExit then
-                    labelText = dest.name .. '  (exit this way)'
+                if via then
+                    labelText = dest.name .. (via == 'gate' and '  (gate this way)' or '  (exit this way)')
                 else
                     local d = math.sqrt(dx * dx + dy * dy) * UNITS_TO_M
                     labelText = string.format('%s  %d m', dest.name, math.floor(d + 0.5))

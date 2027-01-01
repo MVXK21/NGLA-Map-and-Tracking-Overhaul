@@ -304,6 +304,20 @@ def render(world, px: int = 16, margin: int = 2, vfs=None, log=print):
         ground = _ground_image(world, frame, lookup, palette, is_road)
         log(f"Roads: {len(frame.roads)} paths")
 
+    return paint(H, V, ground, px), frame
+
+
+def paint(H: np.ndarray, V: np.ndarray, ground: np.ndarray | None, px: int,
+          water_level: np.ndarray | None = None, void: np.ndarray | None = None, void_rgb=None) -> Image.Image:
+    """Shade a land: heights (north up), vertex colours and ground colours, px pixels
+    per 8192 units. water_level: height of the water surface per pixel (default: 0
+    everywhere). void: pixels with no land data at all, painted void_rgb."""
+    Hpx, Wpx = H.shape
+    if water_level is not None:
+        relief, H = H, H - water_level      # H now is the height above the water
+    else:
+        relief = H
+
     # water: lighter near the shore (blurred land mask), darker with depth
     land_mask = H > 0
     glow = Image.fromarray((land_mask * 255).astype(np.uint8), "L").filter(
@@ -318,7 +332,7 @@ def render(world, px: int = 16, margin: int = 2, vfs=None, log=print):
         y1 = min(Hpx, y0 + STRIP)
         a0, a1 = max(0, y0 - 1), min(Hpx, y1 + 1)          # one row of context for gradients
         h = H[a0:a1]
-        gy_, gx_ = np.gradient(h * RELIEF, spacing)
+        gy_, gx_ = np.gradient(relief[a0:a1] * RELIEF, spacing)
         slope = np.arctan(np.hypot(gx_, gy_))
         aspect = np.arctan2(-gx_, gy_)
         shade = np.sin(alt) * np.cos(slope) + np.cos(alt) * np.sin(slope) * np.cos(az - aspect)
@@ -351,10 +365,12 @@ def render(world, px: int = 16, margin: int = 2, vfs=None, log=print):
         edge[:, :-1] &= mm[:, 1:]
         coast = (mm & ~edge)[sl]
         rgb[coast] *= COAST_DARKEN
+        if void is not None:
+            rgb[void[y0:y1]] = void_rgb
 
         out[y0:y1] = np.clip(rgb, 0, 255).astype(np.uint8)
 
-    return Image.fromarray(out, "RGB"), frame
+    return Image.fromarray(out, "RGB")
 
 
 def draw_locations(img: Image.Image, frame: MapFrame, locations) -> Image.Image:

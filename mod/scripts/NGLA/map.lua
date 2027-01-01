@@ -25,7 +25,9 @@ local travelSettings = storage.playerSection('SettingsNGLAFastTravel')
 local controlSettings = storage.playerSection('SettingsNGLAControls')
 local inventoryMapSettings = storage.playerSection('SettingsNGLAInventoryMap')
 
-local data = require('scripts.NGLA.generated.data')
+local lands = require('scripts.NGLA.lands')
+local land = lands.morrowind       -- the land whose map is shown: the one the player is in
+local data = land.data
 local inputGuard = require('scripts.NGLA.input_guard')
 
 local searchFocused = false        -- the search box has the keyboard: hotkeys are blocked
@@ -67,6 +69,9 @@ local function maxTracked()
     return math.max(1, math.min(MAX_TRACKED, n))
 end
 local PIN_REACHED = 600        -- game units: a pin clears when the player gets this close
+local PLACE_REACHED = 1500     -- the same for named places in lands whose outdoor cells have no names
+local PLACE_SEEN = 3000        -- being this close to such a place counts as having been there
+local FAR_FROM_DOOR = 12000    -- indoors, a remembered outdoor spot this far from every exit is out of date
 local POPUP_ROW_H = 26
 local SURVEY_FRAMES = 5        -- frames to wait for nearby actors to answer the combat/follower check
 local UNITS_PER_HOUR = 18000   -- optional time cost: roughly walking pace at the default timescale
@@ -118,8 +123,8 @@ local TRACK_COLORS = {
 
 local zoom = 0.35                  -- screen pixels per map pixel
 local center = nil                 -- map-pixel coordinates at the viewport's centre
-local lastExterior = nil           -- {x, y, yaw}: where the player last stood outdoors
-local tracked = {}                 -- list of {key, name, x, y, pin, color, kind}
+local lastExteriors = {}           -- land key -> {x, y, yaw}: where the player last stood outdoors there
+local tracked = {}                 -- list of {key, name, x, y, pin, color, kind, land, w}; land nil = Morrowind
 local pinCounter = 0
 
 local visible = false
@@ -145,6 +150,7 @@ local keepMap, restoreCenter = nil, nil    -- B closes the popup, not the map be
 local stickZoomTimer, lastWheelFrame = 0, -100
 
 local pendingClose, typedM = false, false
+local paperMapOff = false          -- the Cyrodiil mod's own map window has been switched off
 local clearCheckTimer = 0
 
 local root, mapLayer, resultsEl, popupEl
@@ -194,12 +200,25 @@ end
 
 local function playerSpot()
     local cell = self.cell
-    if cell and cell.isExterior then
-        return self.position.x, self.position.y, self.rotation:getYaw()
+    local last = lastExteriors[land.key]
+    if cell then
+        local here, world = lands.of(cell)
+        if here == land and world then
+            return self.position.x, self.position.y, self.rotation:getYaw()
+        end
+        -- indoors: if the player got here some other way than on foot (guild guide, spell),
+        -- the remembered spot is somewhere else entirely, so show the building instead
+        local outs = here == land and not cell.isExterior and lands.exitsOf(land, cell.name)
+        if outs then
+            local near, nearD = outs[1], nil
+            for _, o in ipairs(last and outs or {}) do
+                local d = (o[3] - last.x) ^ 2 + (o[4] - last.y) ^ 2
+                if not nearD or d < nearD then near, nearD = o, d end
+            end
+            if not nearD or nearD > FAR_FROM_DOOR ^ 2 then return near[3], near[4], last and last.yaw or 0 end
+        end
     end
-    if lastExterior then
-        return lastExterior.x, lastExterior.y, lastExterior.yaw
-    end
+    if last then return last.x, last.y, last.yaw end
     return nil
 end
 
@@ -219,9 +238,19 @@ local function locKey(loc)
     return string.format('%s@%d,%d', loc.n, loc.x, loc.y)
 end
 
+local function inThisLand(t)
+    return (t.land or 'morrowind') == land.key
+end
+
+local function countTracked()
+    local n = 0
+    for _, t in ipairs(tracked) do if inThisLand(t) then n = n + 1 end end
+    return n
+end
+
 local function findTracked(key)
     for i, t in ipairs(tracked) do
-        if t.key == key then return i, t end
+        if t.key == key and (t.pin or inThisLand(t)) then return i, t end
     end
     return nil
 end
@@ -230,7 +259,7 @@ local function freeColor()
     for i = 1, #TRACK_COLORS do
         local used = false
         for _, t in ipairs(tracked) do
-            if t.color == i then used = true break end
+            if t.color == i and inThisLand(t) then used = true break end
         end
         if not used then return i end
     end
@@ -249,23 +278,24 @@ local function trackLocation(loc)
         untrack(i, 'Stopped tracking: ')
         return
     end
-    if #tracked >= maxTracked() then
+    if countTracked() >= maxTracked() then
         ui.showMessage(string.format('You can track up to %d destinations. Click one to stop tracking it.', maxTracked()))
         return
     end
-    tracked[#tracked + 1] = { key = key, name = loc.n, x = loc.x, y = loc.y, color = freeColor(), kind = loc.k }
+    tracked[#tracked + 1] = { key = key, name = loc.n, x = loc.x, y = loc.y, color = freeColor(), kind = loc.k,
+                               land = land.key, w = loc.w, r = loc.r }
     ui.showMessage('Tracking: ' .. loc.n)
 end
 
 local function addPin(x, y)
-    if #tracked >= maxTracked() then
+    if countTracked() >= maxTracked() then
         ui.showMessage(string.format('You can track up to %d destinations. Right-click a pin to remove it.', maxTracked()))
         return
     end
     pinCounter = pinCounter + 1
     tracked[#tracked + 1] = {
         key = 'pin:' .. pinCounter, name = 'Marked spot ' .. pinCounter,
-        x = math.floor(x), y = math.floor(y), pin = true, color = freeColor(),
+        x = math.floor(x), y = math.floor(y), pin = true, color = freeColor(), land = land.key,
     }
     ui.showMessage('Pin placed. Right-click it to remove.')
 end
@@ -276,14 +306,20 @@ local function checkReached()
     if #tracked == 0 or trackingSettings:get('autoClear') == false then return end
     local cell = self.cell
     if not cell then return end
+    local here, world = lands.of(cell)
+    if not here then return end
     local cellName = (cell.name or ''):lower()
     for i = #tracked, 1, -1 do
         local t = tracked[i]
-        if t.pin then
-            if cell.isExterior then
-                local dx, dy = self.position.x - t.x, self.position.y - t.y
-                if dx * dx + dy * dy < PIN_REACHED * PIN_REACHED then untrack(i, 'Reached ') end
-            end
+        local dx, dy = self.position.x - t.x, self.position.y - t.y
+        if (t.land or 'morrowind') ~= here.key then
+            -- in another land: nothing to reach here
+        elseif t.pin then
+            if world and dx * dx + dy * dy < PIN_REACHED * PIN_REACHED then untrack(i, 'Reached ') end
+        elseif here.worlds and world and t.kind == 'l' then
+            -- outdoor cells have no names here: inside the city's own world, or close to the place
+            local w, reach = t.w or 1, math.max(t.r or 0, PLACE_REACHED)
+            if world == w and (w > 1 or dx * dx + dy * dy < reach * reach) then untrack(i, 'Reached ') end
         elseif cellName ~= '' then
             -- "Mournhold" is reached in "Mournhold, Plaza Brindisi Dorom" too
             local n = t.name:lower()
@@ -294,12 +330,53 @@ end
 
 -- ------------------------------------------------------------------ fast travel
 
+-- other lands' places are kept apart: two lands may use the same name
+local function visitKey(where, name)
+    return (where.worlds and where.key .. ':' or '') .. name:lower()
+end
+
 local function recordVisit()
-    local name = (self.cell and self.cell.name or ''):lower()
-    if name == '' or visited[name] then return end
-    visited[name] = true
+    local cell = self.cell
+    if not cell then return end
+    local here, world = lands.of(cell)
+    if not here then return end
+    if here.worlds and world then              -- outdoor cells have no names here: go by distance
+        if world > 1 then visited[visitKey(here, here.worlds[world].name)] = true end
+        local p = self.position
+        for _, loc in ipairs(here.data.locations) do
+            local near = math.max(loc.r or 0, PLACE_SEEN)
+            if loc.k == 'l' and (loc.w or 1) == world and math.abs(loc.x - p.x) < near
+               and math.abs(loc.y - p.y) < near then
+                visited[visitKey(here, loc.n)] = true
+            end
+        end
+        return
+    end
+    local name = (cell.name or ''):lower()
+    if name == '' or visited[visitKey(here, name)] then return end
+    visited[visitKey(here, name)] = true
     local town = name:match('^([^,]+),')       -- "balmora, guild of mages" also counts as Balmora
-    if town then visited[town] = true end
+    if town then visited[visitKey(here, town)] = true end
+end
+
+-- Cyrodiil for OpenMW forbids teleporting while an Intervention spell or scroll is
+-- selected, to handle those spells itself. That isn't meant for fast travel.
+local function interventionSelected()
+    if land.key ~= 'cyrodiil' then return false end
+    local ok, found = pcall(function()
+        local record = types.Actor.getSelectedSpell(self)
+        if not record then
+            local item = types.Actor.getSelectedEnchantedItem(self)
+            local enchant = item and item.type.record(item).enchant
+            record = enchant and enchant ~= '' and core.magic.enchantments.records[enchant]
+        end
+        local EFFECT = core.magic.EFFECT_TYPE
+        for _, e in ipairs(record and record.effects or {}) do
+            if e.id == EFFECT.DivineIntervention or e.id == EFFECT.AlmsiviIntervention then return true end
+        end
+        return false
+    end)
+    return ok and found
 end
 
 local function travelEnabled()
@@ -310,11 +387,13 @@ end
 -- check needs an unpaused frame, so it runs after the map closes.
 local function travelBlocked(loc)
     if not loc.a then return 'There is no safe place to arrive at ' .. loc.n .. '.' end
-    if not types.Player.isTeleportingEnabled(self.object) then return 'You cannot fast travel right now.' end
+    if not types.Player.isTeleportingEnabled(self.object) and not interventionSelected() then
+        return 'You cannot fast travel right now.'
+    end
     if types.Actor.getEncumbrance(self.object) > types.Actor.getCapacity(self.object) then
         return 'You are carrying too much to fast travel.'
     end
-    if travelSettings:get('visitedOnly') == true and not visited[loc.n:lower()] then
+    if travelSettings:get('visitedOnly') == true and not visited[visitKey(land, loc.n)] then
         return 'You can only fast travel to places you have been to.'
     end
     return nil
@@ -329,7 +408,11 @@ local function travelHours(loc)
 end
 
 local function startTravel(loc)
-    pendingTravel = { loc = loc, followers = {}, hostile = false }
+    if not self.cell or lands.of(self.cell) ~= land then return end      -- never with another land's coordinates
+    pendingTravel = { loc = loc, followers = {}, hostile = false, hours = travelHours(loc) }
+    if land.worlds then                        -- a cell of the worldspace to arrive in
+        pendingTravel.space = core.getFormId(land.master, land.worlds[loc.w or 1].cell)
+    end
     I.UI.setMode()                             -- close the map; the rest runs once the game unpauses
 end
 
@@ -343,7 +426,7 @@ local function finishTravel(t)
     core.sendGlobalEvent('NGLA_FastTravel', {
         player = self.object, followers = t.followers, cell = t.loc.ac,
         x = a[1], y = a[2], z = a[3], rot = a[4], ground = t.loc.ag or false,
-        hours = travelHours(t.loc),
+        hours = t.hours, space = t.space,
     })
 end
 
@@ -424,7 +507,7 @@ local function defaultHeader()
         local name = (cell.displayName and cell.displayName ~= '') and cell.displayName or cell.name
         return 'Inside: ' .. (name or '?')
     end
-    return 'World Map'
+    return land.title
 end
 
 local function image(path, color, size, pos)
@@ -466,7 +549,7 @@ local function buildLayer()
             content[#content + 1] = {
                 type = ui.TYPE.Image,
                 props = {
-                    resource = tex(string.format('textures/NGLA/map/t%d_%d_%d.png', lv.px, t[1], t[2])),
+                    resource = tex(string.format('%st%d_%d_%d.png', land.tileDir, lv.px, t[1], t[2])),
                     position = v2(math.floor(t[1] * ts), math.floor(t[2] * ts)),
                     size = v2(math.ceil(ts) + 1, math.ceil(ts) + 1),
                 },
@@ -475,7 +558,9 @@ local function buildLayer()
     end
 
     local trackedByKey = {}
-    for _, t in ipairs(tracked) do trackedByKey[t.key] = t end
+    for _, t in ipairs(tracked) do
+        if inThisLand(t) then trackedByKey[t.key] = t end
+    end
 
     -- ordinary markers inside the visible area (plus a margin), capped
     local count = 0
@@ -505,7 +590,7 @@ local function buildLayer()
     end
 
     -- tracked destinations: always drawn, whatever the zoom
-    for _, t in ipairs(tracked) do
+    for _, t in pairs(trackedByKey) do
         local mx, my = worldToMap(t.x, t.y)
         local color = TRACK_COLORS[t.color] or TRACK_COLORS[1]
         if t.pin then
@@ -912,6 +997,11 @@ local function show()
         visible = false
         return
     end
+    local here = self.cell and lands.of(self.cell)
+    if here and here ~= land then              -- crossed into another land: its map takes over
+        if root then destroyWindow() end
+        land, data, center, restoreCenter = here, here.data, nil, nil
+    end
     if root and (mode ~= which or layoutKey(layoutFor(which)) ~= builtLayout) then destroyWindow() end
     if not root then createWindow(which) end
     visible = true
@@ -960,10 +1050,13 @@ local function onGates(hidden)
     end
     if not changed then return end
     hiddenGates = nextHidden
-    for _, loc in ipairs(data.locations) do
+    for _, loc in ipairs(lands.morrowind.data.locations) do      -- only Morrowind's doors have gates
         if loc.g and hiddenGates[loc.g] then
-            local i = findTracked(locKey(loc))
-            if i then untrack(i, 'No longer there: ') end
+            local key = locKey(loc)
+            for i = #tracked, 1, -1 do
+                local t = tracked[i]
+                if t.key == key and (t.land or 'morrowind') == 'morrowind' then untrack(i, 'No longer there: ') end
+            end
         end
     end
     if visible then
@@ -1113,8 +1206,17 @@ local function onFrame(dt)
 
     local cell = self.cell
     if cell and cell.isExterior then
-        local p = self.position
-        lastExterior = { x = p.x, y = p.y, yaw = self.rotation:getYaw() }
+        local here, world = lands.of(cell)
+        if world then                          -- never another land's coordinates on this one's map
+            local p = self.position
+            lastExteriors[here.key] = { x = p.x, y = p.y, yaw = self.rotation:getYaw() }
+        end
+    end
+
+    -- "Cyrodiil for OpenMW" brings a map window of its own; ours takes its place
+    if not paperMapOff and lands.cyrodiil and I.CyrodiilMap then
+        paperMapOff = true
+        I.CyrodiilMap.enable(false)
     end
 
     clearCheckTimer = clearCheckTimer + (dt or 0)
@@ -1126,31 +1228,59 @@ local function onFrame(dt)
 end
 
 local function onSave()
-    return { lastExterior = lastExterior, zoom = zoom, tracked = tracked, pinCounter = pinCounter,
+    return { lastExteriors = lastExteriors, zoom = zoom, tracked = tracked, pinCounter = pinCounter,
              visited = visited }
+end
+
+-- A land's map may have been rebuilt since the save: its cities can have moved from worlds
+-- of their own into the land itself, and places a little. Bring tracked places up to date.
+local function refreshTracked()
+    for _, t in ipairs(tracked) do
+        local where = t.land and lands[t.land]
+        if where and where.worlds and not t.pin then
+            local best, bestD
+            for _, loc in ipairs(where.data.locations) do
+                if loc.n == t.name and loc.k == t.kind then
+                    local d = (loc.x - t.x) ^ 2 + (loc.y - t.y) ^ 2
+                    if not bestD or d < bestD then best, bestD = loc, d end
+                end
+            end
+            if best then
+                t.key, t.x, t.y, t.w, t.r = locKey(best), best.x, best.y, best.w, best.r
+            elseif not where.worlds[t.w or 1] then
+                t.w = nil
+            end
+        end
+    end
 end
 
 local function onLoad(saved)
     if saved then
-        lastExterior = saved.lastExterior
+        -- up to 1.2.1 there was one spot for all lands
+        lastExteriors = saved.lastExteriors or { morrowind = saved.lastExterior }
         zoom = saved.zoom or zoom
         tracked = saved.tracked or {}
         pinCounter = saved.pinCounter or 0
         visited = saved.visited or {}
+        refreshTracked()
     end
 end
 
 return {
     interfaceName = 'NGLA',
     interface = {
-        version = 1,
-        -- For the compass (and other mods): a copy of the tracked destinations.
-        -- Each entry: {name, x, y, pin, color = util.color}
+        version = 2,
+        -- For the compass (and other mods): a copy of the destinations tracked in the
+        -- land the player is in. Each entry: {name, x, y, pin, color = util.color, world};
+        -- world = number of the worldspace on that land's map (see lands.lua)
         getTracked = function()
             local out = {}
-            for i, t in ipairs(tracked) do
-                out[i] = { name = t.name, x = t.x, y = t.y, pin = t.pin or false,
-                           color = TRACK_COLORS[t.color] or TRACK_COLORS[1] }
+            local here = self.cell and lands.of(self.cell)
+            for _, t in ipairs(tracked) do
+                if here and (t.land or 'morrowind') == here.key then
+                    out[#out + 1] = { name = t.name, x = t.x, y = t.y, pin = t.pin or false, world = t.w or 1,
+                                      color = TRACK_COLORS[t.color] or TRACK_COLORS[1] }
+                end
             end
             return out
         end,

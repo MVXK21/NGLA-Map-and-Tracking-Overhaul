@@ -8,6 +8,7 @@ folders is changed.
     NGLA Map Generator.exe                  find openmw.cfg automatically
     NGLA Map Generator.exe --cfg PATH       use this openmw.cfg
     NGLA Map Generator.exe --out FOLDER     write here (default: "NGLA Custom Data" next to the program)
+    NGLA Map Generator.exe --cyrodiil-only  only add the map of "Cyrodiil for OpenMW", keep the mod's own Morrowind map
     NGLA Map Generator.exe --yes            don't ask before writing
 
 Afterwards add the output folder to OpenMW as a data directory placed AFTER
@@ -25,6 +26,7 @@ import traceback
 from pathlib import Path
 
 import build
+import cyrodiil
 import extract
 
 CONTENT_EXT = {".esm", ".esp", ".omwaddon", ".omwgame"}
@@ -116,6 +118,8 @@ def main() -> int:
     ap = argparse.ArgumentParser(description="Build the NGLA map for your own load order.")
     ap.add_argument("--cfg", help="path to openmw.cfg")
     ap.add_argument("--out", help='output folder (default: "NGLA Custom Data" next to this program)')
+    ap.add_argument("--cyrodiil-only", action="store_true",
+                    help="only build the map of 'Cyrodiil for OpenMW'; Morrowind keeps the mod's own map")
     ap.add_argument("--yes", action="store_true", help="don't ask before writing")
     args = ap.parse_args()
 
@@ -138,13 +142,29 @@ def main() -> int:
     if not paths:
         print("No content files found; nothing to build.")
         return 1
-    if not args.yes:
+    cyr = [p for p in paths if p.name.lower() == cyrodiil.MASTER.lower()]
+    if cyr:
+        print("Found Cyrodiil for OpenMW: its map will be built too.")
+        print("That map is made from your own Oblivion files. Please keep it to yourself.\n")
+    elif args.cyrodiil_only:
+        print(f"{cyrodiil.MASTER} is not in this load order; nothing to build.")
+        return 1
+    if cyr and not args.yes and not args.cyrodiil_only:
+        try:
+            args.cyrodiil_only = input("Type C and Enter to build only Cyrodiil and keep the mod's own Morrowind map,\n"
+                                       "or just press Enter to build everything: ").strip().lower() == "c"
+        except EOFError:
+            pass
+    elif not args.yes:
         try:
             input("Press Enter to build the map (takes a few minutes for big load orders), or close this window to cancel. ")
         except EOFError:
             pass
 
-    build.build("custom", paths, cfg, px=64, mod_dir=out)
+    if args.cyrodiil_only:
+        build.build_lands(cyr, dirs, cfg, out)
+    else:
+        build.build("custom", paths, cfg, px=64, mod_dir=out)
 
     line = f'data="{out.as_posix()}"'
     print("\nFinished. Now add the folder to OpenMW, AFTER NGLA Map and Tracking Overhaul:")

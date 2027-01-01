@@ -13,8 +13,15 @@ local gates = require('scripts.NGLA.generated.gates')
 local GATE_INTERVAL = 1           -- seconds between checks
 local RESEND_EVERY = 5            -- checks between sends, even if nothing changed
 
+local ESM4_CELL = 4096            -- outdoor cells of Oblivion-format worlds are half as wide
+
 local function fastTravel(d)
     local cell = d.cell or ''
+    if d.space then                -- a worldspace other than Morrowind's: any cell of it leads there
+        cell = world.getExteriorCell(math.floor(d.x / ESM4_CELL), math.floor(d.y / ESM4_CELL),
+                                     world.getCellById(d.space))
+        if not cell then return end
+    end
     local pos = util.vector3(d.x, d.y, d.z)
     local rotation = util.transform.rotateZ(d.rot)
     d.player:teleport(cell, pos, { rotation = rotation, onGround = d.ground })
@@ -26,7 +33,13 @@ local function fastTravel(d)
     for i, actor in ipairs(d.followers or {}) do
         if actor:isValid() then
             local spread = (i - (#d.followers + 1) / 2) * 70
-            actor:teleport(cell, pos + forward * 100 + side * spread, { rotation = rotation, onGround = true })
+            if d.space then
+                -- onGround would put them on the bare earth under the paving while such a
+                -- land is still loading: stay close and let them drop the last bit
+                actor:teleport(cell, pos + forward * 60 + side * spread * 0.7 + util.vector3(0, 0, 25), { rotation = rotation })
+            else
+                actor:teleport(cell, pos + forward * 100 + side * spread, { rotation = rotation, onGround = true })
+            end
         end
     end
 
