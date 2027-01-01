@@ -20,7 +20,7 @@ local recording = nil      -- { set, value } while waiting for a key
 I.Settings.registerRenderer('NGLA/keyBinding', function(value, set)
     local label
     if recording then
-        label = 'Press a key... (Esc to cancel)'
+        label = 'Press key'        -- short: a wider one pushes the page's buttons out of sight, for good
     else
         label = value and input.getKeyName(value) or 'None'
     end

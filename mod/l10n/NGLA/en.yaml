@@ -29,7 +29,7 @@ travelVisitedOnlyDesc: "Limit fast travel to places you have visited. Visits are
 
 controlsGroup: "Controls"
 mapKey: "Full map key"
-mapKeyDesc: "Keyboard key that opens and closes the full-size map. Click the key name, then press the new key."
+mapKeyDesc: "Keyboard key that opens and closes the full-size map. Click the key name, then press the new key. Esc keeps the old one."
 mapButton: "Full map controller button"
 mapButtonDesc: "Controller button that opens and closes the full-size map. A, B and X are used on the map itself. The button keeps any action the game already gives it."
 padNone: "None"
