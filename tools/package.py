@@ -33,6 +33,8 @@ STATIC = [
     "scripts/NGLA/compass.lua",
     "scripts/NGLA/map.lua",
     "scripts/NGLA/lands.lua",
+    "scripts/NGLA/edition.lua",
+    "scripts/NGLA/host.lua",
     "scripts/NGLA/global.lua",
     "scripts/NGLA/actor.lua",
     "scripts/NGLA/menu.lua",

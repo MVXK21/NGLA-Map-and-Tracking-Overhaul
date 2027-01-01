@@ -165,6 +165,17 @@ map, search, zoom, click). The colour comes straight from generator data, so no 
 | Blue | in-town locations (houses, shops, guilds) | entrances with `t=true`, shown at close zoom |
 | Red | wilderness locations (caves, tombs, ruins…) | all other entrances |
 
+## Editions and marks
+
+The same scripts are also built into "Cyrodiil: Starry Heart of Nirn" (`tools/sync_ngla.py` there copies them from `mod/` under
+names of their own). This repository is the master copy. Only two files differ and are never copied:
+
+- `edition.lua`: whether there is a map of Morrowind, and default settings.
+- `host.lua`: how the map gets on the screen (here: it replaces the Map window), where it works, and what else the edition needs.
+
+Other scripts can show places: `I.NGLA.mark{ id, name, x, y, land, world, color }` and `I.NGLA.unmark(id)` (interface version 3), or the
+player events `NGLA_Mark` and `NGLA_Unmark`. Marks are saved, don't count toward the tracking limit, and only scripts remove them.
+
 ## Credits
 
 - Valcule — *Horizontal Compass* (compass method and textures)

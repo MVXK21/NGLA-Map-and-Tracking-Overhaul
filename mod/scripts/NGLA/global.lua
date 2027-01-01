@@ -8,7 +8,9 @@ local util = require('openmw.util')
 local world = require('openmw.world')
 local types = require('openmw.types')
 
-local gates = require('scripts.NGLA.generated.gates')
+local edition = require('scripts.NGLA.edition')
+
+local gates = edition.morrowind and require('scripts.NGLA.generated.gates')   -- only Morrowind's doors have gates
 
 local GATE_INTERVAL = 1           -- seconds between checks
 local RESEND_EVERY = 5            -- checks between sends, even if nothing changed
@@ -117,6 +119,6 @@ local function onUpdate(dt)
 end
 
 return {
-    engineHandlers = { onUpdate = onUpdate },
+    engineHandlers = { onUpdate = gates and onUpdate or nil },
     eventHandlers = { NGLA_FastTravel = fastTravel },
 }

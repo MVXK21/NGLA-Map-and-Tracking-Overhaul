@@ -26,7 +26,10 @@ local controlSettings = storage.playerSection('SettingsNGLAControls')
 local inventoryMapSettings = storage.playerSection('SettingsNGLAInventoryMap')
 
 local lands = require('scripts.NGLA.lands')
-local land = lands.morrowind       -- the land whose map is shown: the one the player is in
+local edition = require('scripts.NGLA.edition')
+local host = require('scripts.NGLA.host')
+local land = lands.list[1]         -- the land whose map is shown: the one the player is in
+if not land then return {} end     -- no map of any land is installed
 local data = land.data
 local inputGuard = require('scripts.NGLA.input_guard')
 
@@ -126,6 +129,7 @@ local center = nil                 -- map-pixel coordinates at the viewport's ce
 local lastExteriors = {}           -- land key -> {x, y, yaw}: where the player last stood outdoors there
 local tracked = {}                 -- list of {key, name, x, y, pin, color, kind, land, w}; land nil = Morrowind
 local pinCounter = 0
+local marks = {}                   -- set by other scripts: list of {id, name, land, x, y, w, color = {r, g, b}}
 
 local visible = false
 local mode = nil                   -- 'full' | 'compact'
@@ -150,7 +154,6 @@ local keepMap, restoreCenter = nil, nil    -- B closes the popup, not the map be
 local stickZoomTimer, lastWheelFrame = 0, -100
 
 local pendingClose, typedM = false, false
-local paperMapOff = false          -- the Cyrodiil mod's own map window has been switched off
 local clearCheckTimer = 0
 
 local root, mapLayer, resultsEl, popupEl
@@ -379,8 +382,14 @@ local function interventionSelected()
     return ok and found
 end
 
+local function travelSetting(key, default)
+    local v = travelSettings:get(key)
+    if v == nil then return default end
+    return v
+end
+
 local function travelEnabled()
-    return travelSettings:get('enabled') ~= false
+    return travelSetting('enabled', edition.fastTravel)
 end
 
 -- why this location can't be travelled to right now (nil = it can). The combat
@@ -393,7 +402,7 @@ local function travelBlocked(loc)
     if types.Actor.getEncumbrance(self.object) > types.Actor.getCapacity(self.object) then
         return 'You are carrying too much to fast travel.'
     end
-    if travelSettings:get('visitedOnly') == true and not visited[visitKey(land, loc.n)] then
+    if travelSetting('visitedOnly', edition.visitedOnly) and not visited[visitKey(land, loc.n)] then
         return 'You can only fast travel to places you have been to.'
     end
     return nil
@@ -605,6 +614,17 @@ local function buildLayer()
         end
     end
 
+    -- marks of other scripts: the same, and clickable only where no location is
+    for _, m in ipairs(marks) do
+        if m.land == land.key then
+            local mx, my = worldToMap(m.x, m.y)
+            local s = 30
+            content[#content + 1] = image('mark.png', rgb(m.color[1], m.color[2], m.color[3]), v2(s, s),
+                v2(math.floor(mx * zoom - s / 2), math.floor(my * zoom - s / 2)))
+            shownMarkers[#shownMarkers + 1] = { mark = m, mx = mx, my = my, r = s / 2 }
+        end
+    end
+
     local px, py, yaw = playerSpot()
     if px then
         local mx, my = worldToMap(px, py)
@@ -632,16 +652,17 @@ end
 -- nearest marker under a viewport-relative point (pins win over plain markers)
 local function hitTest(off)
     local mx, my = viewToMap(off)
-    local best, bestD
+    local best, bestD, mark
     for _, m in ipairs(shownMarkers) do
         local dx, dy = (m.mx - mx) * zoom, (m.my - my) * zoom
         local d = dx * dx + dy * dy
         if d <= m.r * m.r then
             if m.pin then return m end
-            if not bestD or d < bestD then best, bestD = m, d end
+            if m.mark then mark = m
+            elseif not bestD or d < bestD then best, bestD = m, d end
         end
     end
-    return best
+    return best or mark
 end
 
 local function updateHover(off)
@@ -649,6 +670,8 @@ local function updateHover(off)
     local text
     if m and m.pin then
         text = m.pin.name .. '  (right-click to remove)'
+    elseif m and m.mark then
+        text = m.mark.name
     elseif m then
         text = m.loc.n .. (travelEnabled() and '  (click for options)'
             or (m.track and '  (tracked - click to stop)' or '  (click to track)'))
@@ -985,8 +1008,8 @@ local function centerOnPlayer()
     clampCenter()
 end
 
-local function show()
-    local which = openSolo and 'full' or 'compact'
+local function show(solo)
+    local which = (openSolo or solo) and 'full' or 'compact'
     openSolo = false
     if not charGenDone() or (which == 'compact' and inventoryMapSettings:get('enabled') == false) then
         -- no map yet (character creation), or the inventory screen without a map
@@ -1034,7 +1057,7 @@ local function hide()
     end
 end
 
-I.UI.registerWindow('Map', show, hide)
+host.attach(show, hide)
 
 -- ------------------------------------------------------------------ quest-controlled doors
 
@@ -1050,7 +1073,7 @@ local function onGates(hidden)
     end
     if not changed then return end
     hiddenGates = nextHidden
-    for _, loc in ipairs(lands.morrowind.data.locations) do      -- only Morrowind's doors have gates
+    for _, loc in ipairs(lands.morrowind and lands.morrowind.data.locations or {}) do      -- only Morrowind's doors have gates
         if loc.g and hiddenGates[loc.g] then
             local key = locKey(loc)
             for i = #tracked, 1, -1 do
@@ -1108,11 +1131,11 @@ end
 local function onControllerButtonPress(id)
     local BUTTON = input.CONTROLLER_BUTTON
     if id == mapButton() then
-        if not charGenDone() then return end
+        if not charGenDone() or not host.enabled() then return end
         local current = I.UI.getMode()
         if current == nil then
             openSolo = true
-            I.UI.setMode('Interface', { windows = { 'Map' } })
+            host.open()
         elseif current == 'Interface' and visible and mode == 'full' then
             I.UI.removeMode('Interface')
         end
@@ -1167,7 +1190,7 @@ local function updateController()
             openSolo, restoreCenter = solo, keepMap.center
             keepMap = nil
             if solo then
-                I.UI.setMode('Interface', { windows = { 'Map' } })
+                host.open()
             else
                 I.UI.setMode('Interface')
             end
@@ -1180,11 +1203,11 @@ end
 
 local function onKeyPress(key)
     inputGuard.onKeyPress()
-    if key.code ~= mapKey() or not charGenDone() then return end
+    if key.code ~= mapKey() or not charGenDone() or not host.enabled() then return end
     local current = I.UI.getMode()
     if current == nil then
         openSolo = true
-        I.UI.setMode('Interface', { windows = { 'Map' } })
+        host.open()
     elseif current == 'Interface' and visible and mode == 'full' then
         -- decide next frame: if the M went into the search box, don't close
         pendingClose = true
@@ -1213,23 +1236,19 @@ local function onFrame(dt)
         end
     end
 
-    -- "Cyrodiil for OpenMW" brings a map window of its own; ours takes its place
-    if not paperMapOff and lands.cyrodiil and I.CyrodiilMap then
-        paperMapOff = true
-        I.CyrodiilMap.enable(false)
-    end
+    host.onFrame()
 
     clearCheckTimer = clearCheckTimer + (dt or 0)
     if clearCheckTimer > 0.5 then
         clearCheckTimer = 0
         recordVisit()
-        checkReached()
+        if host.enabled() then checkReached() end
     end
 end
 
 local function onSave()
     return { lastExteriors = lastExteriors, zoom = zoom, tracked = tracked, pinCounter = pinCounter,
-             visited = visited }
+             visited = visited, marks = marks }
 end
 
 -- A land's map may have been rebuilt since the save: its cities can have moved from worlds
@@ -1262,16 +1281,61 @@ local function onLoad(saved)
         tracked = saved.tracked or {}
         pinCounter = saved.pinCounter or 0
         visited = saved.visited or {}
+        marks = saved.marks or {}
         refreshTracked()
     end
 end
 
-return {
+-- ------------------------------------------------------------------ marks set by other scripts
+
+local MARK_COLOR = { 1.0, 0.95, 0.6 }
+
+local function redraw()
+    if visible and not press then buildLayer() end
+end
+
+local function dropMark(id)
+    for i, m in ipairs(marks) do
+        if m.id == id then
+            table.remove(marks, i)
+            return true
+        end
+    end
+    return false
+end
+
+-- t = {id, name, x, y}, and if wanted: land ('morrowind', 'cyrodiil'; default: this edition's first),
+-- world (number of a walled city's worldspace, see lands.lua), color (util.color or {r, g, b})
+local function setMark(t)
+    assert(type(t) == 'table' and type(t.id) == 'string', 'mark: id must be a text')
+    assert(type(t.x) == 'number' and type(t.y) == 'number', 'mark: x and y must be numbers')
+    local c = t.color
+    if c == nil then c = MARK_COLOR
+    elseif type(c) == 'table' then c = { c[1], c[2], c[3] }
+    else c = { c.r, c.g, c.b } end
+    dropMark(t.id)
+    marks[#marks + 1] = { id = t.id, name = tostring(t.name or t.id), land = t.land or lands.list[1].key,
+                          x = t.x, y = t.y, w = t.world, color = c }
+    redraw()
+end
+
+local function removeMark(id)
+    if dropMark(id) then redraw() end
+end
+
+return host.finish {
     interfaceName = 'NGLA',
     interface = {
-        version = 2,
+        version = 3,
+        -- Places other scripts show on the map and the compass, such as the target of a quest.
+        -- They don't count toward the player's limit, and only a script removes them. The same
+        -- id again moves a mark. Global scripts can send the events NGLA_Mark and NGLA_Unmark
+        -- to the player instead, with the same argument.
+        mark = setMark,
+        unmark = removeMark,
         -- For the compass (and other mods): a copy of the destinations tracked in the
-        -- land the player is in. Each entry: {name, x, y, pin, color = util.color, world};
+        -- land the player is in, and other scripts' marks there. Each entry:
+        -- {name, x, y, pin, mark, color = util.color, world};
         -- world = number of the worldspace on that land's map (see lands.lua)
         getTracked = function()
             local out = {}
@@ -1282,7 +1346,18 @@ return {
                                       color = TRACK_COLORS[t.color] or TRACK_COLORS[1] }
                 end
             end
+            for _, m in ipairs(marks) do
+                if here and m.land == here.key then
+                    out[#out + 1] = { name = m.name, x = m.x, y = m.y, pin = false, mark = true, world = m.w or 1,
+                                      color = rgb(m.color[1], m.color[2], m.color[3]) }
+                end
+            end
             return out
+        end,
+        -- whether the player has been to a place of that name (default: in the land shown)
+        isVisited = function(name, key)
+            local where = key and lands[key] or land
+            return visited[visitKey(where, name)] == true
         end,
     },
     engineHandlers = {
@@ -1297,5 +1372,7 @@ return {
     eventHandlers = {
         NGLA_SurveyReply = onSurveyReply,
         NGLA_Gates = onGates,
+        NGLA_Mark = setMark,
+        NGLA_Unmark = removeMark,
     },
 }

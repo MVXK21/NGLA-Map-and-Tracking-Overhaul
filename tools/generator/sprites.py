@@ -58,7 +58,26 @@ def main():
     d.ellipse([w / 2 - 8, w / 2 - 8, w / 2 + 8, w / 2 + 8], fill=(20, 15, 10, 255))
     pin.save(OUT / "pin.png")
 
+    marks()
+
     print(f"sprites -> {OUT}")
+
+
+def marks():
+    """What other scripts mark: a hollow diamond around the place on the map, a solid one on the compass."""
+    def diamond(d, c, rx, ry, fill):
+        d.polygon([(c[0], c[1] - ry), (c[0] + rx, c[1]), (c[0], c[1] + ry), (c[0] - rx, c[1])], fill=fill)
+    k = 4                                  # drawn larger and reduced, for smooth edges
+    for name, w, h, hole in (("mark", 64, 64, True), ("mark_compass", 64, 96, False)):
+        img = Image.new("RGBA", (w * k, h * k), (20, 15, 10, 0))
+        d, c = ImageDraw.Draw(img), (w * k / 2, h * k / 2)
+        rx, ry = (w / 2 - 1) * k, (min(h, 80) / 2 - 1) * k
+        diamond(d, c, rx, ry, (20, 15, 10, 255))
+        diamond(d, c, rx - 6 * k, ry - 6 * k, (255, 255, 255, 255))
+        if hole:
+            diamond(d, c, rx - 15 * k, ry - 15 * k, (20, 15, 10, 255))
+            diamond(d, c, rx - 19 * k, ry - 19 * k, (20, 15, 10, 0))
+        img.resize((w, h), Image.LANCZOS).save(OUT / f"{name}.png")
 
 
 if __name__ == "__main__":

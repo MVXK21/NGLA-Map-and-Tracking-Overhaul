@@ -3,8 +3,8 @@
 -- Compass strip method and textures from "Horizontal Compass" by Valcule,
 -- used and modified with credit as its permissions allow.
 --
--- Additions: markers for the destinations tracked on the map
--- (I.NGLA.getTracked), camera yaw instead of player yaw, NorthMarker
+-- Additions: markers for the destinations tracked on the map and the
+-- marks of other scripts (I.NGLA.getTracked), camera yaw instead of player yaw, NorthMarker
 -- data generated per load order, inside interiors the marker points at
 -- the way out towards the destination, and size/position settings.
 
@@ -18,6 +18,7 @@ local types = require('openmw.types')
 local I = require('openmw.interfaces')
 
 local lands = require('scripts.NGLA.lands')
+local host = require('scripts.NGLA.host')
 
 local v2 = util.vector2
 local rgb = util.color.rgb
@@ -46,6 +47,7 @@ local stripTile = tex('compass.png')
 local backgroundTex = tex('compass_background.png')
 local overlayTex = tex('compass_overlay.png')
 local pinTex = ui.texture { path = 'textures/NGLA/icons/pin.png' }
+local markTex = ui.texture { path = 'textures/NGLA/icons/mark_compass.png' }
 
 -- ------------------------------------------------------------------ UI (rebuilt when settings change)
 
@@ -190,7 +192,7 @@ local function onFrame()
     if dirty then build() end
     -- like the vanilla minimap, only once character creation is finished
     local show = settings:get('enabled') ~= false and I.UI.isHudVisible() and I.UI.getMode() == nil
-        and types.Player.isCharGenFinished(self.object)
+        and types.Player.isCharGenFinished(self.object) and host.enabled()
     setVisible(show)
     if not show then return end
 
@@ -227,7 +229,7 @@ local function onFrame()
             content[#content + 1] = {
                 type = ui.TYPE.Image,
                 props = {
-                    resource = pinTex,
+                    resource = dest.mark and markTex or pinTex,
                     color = dest.color, alpha = alpha,
                     size = v2(MARKER_W, MARKER_H),
                     position = v2(math.floor(x - half), math.floor((COMPASS_H - MARKER_H) / 2)),

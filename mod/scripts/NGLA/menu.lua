@@ -8,6 +8,8 @@ local I = require('openmw.interfaces')
 local input = require('openmw.input')
 local async = require('openmw.async')
 
+local edition = require('scripts.NGLA.edition')
+
 -- ------------------------------------------------------------------ key binding widget
 
 -- Stores a plain key code in NGLA's own setting. The built-in inputBinding renderer
@@ -89,11 +91,11 @@ I.Settings.registerGroup {
     permanentStorage = true,
     order = 2,
     settings = {
-        { key = 'enabled', renderer = 'checkbox', default = true,
+        { key = 'enabled', renderer = 'checkbox', default = edition.fastTravel,
           name = 'travelEnabled', description = 'travelEnabledDesc' },
         { key = 'passTime', renderer = 'checkbox', default = false,
           name = 'travelPassTime', description = 'travelPassTimeDesc' },
-        { key = 'visitedOnly', renderer = 'checkbox', default = false,
+        { key = 'visitedOnly', renderer = 'checkbox', default = edition.visitedOnly,
           name = 'travelVisitedOnly', description = 'travelVisitedOnlyDesc' },
     },
 }

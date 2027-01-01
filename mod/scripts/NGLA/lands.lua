@@ -1,6 +1,6 @@
 -- NGLA Map and Tracking Overhaul: which land the player is in, and its map.
 --
--- Morrowind's own outdoor world is always there. Other lands are worldspaces of
+-- Morrowind's own outdoor world is there if this edition has a map of it. Other lands are worldspaces of
 -- their own with their own coordinates (Cyrodiil for OpenMW); NGLA shows one when
 -- its map data is installed under scripts/NGLA/lands/<name>/ and its master is
 -- loaded. A land's walled cities may be further worldspaces that share its
@@ -9,16 +9,19 @@
 local core = require('openmw.core')
 local vfs = require('openmw.vfs')
 
+local edition = require('scripts.NGLA.edition')
+
 local OPTIONAL = { 'cyrodiil' }
 
-local M = {
-    morrowind = {
+local M = { list = {} }
+if edition.morrowind then
+    M.morrowind = {
         key = 'morrowind', title = 'World Map', tileDir = 'textures/NGLA/map/',
         data = require('scripts.NGLA.generated.data'),
         interiors = require('scripts.NGLA.generated.interiors'),
-    },
-}
-M.list = { M.morrowind }
+    }
+    M.list[1] = M.morrowind
+end
 
 local worldOf = {}      -- worldspace id -> { land, number }
 local masterOf = {}     -- load order number of a master -> land
@@ -71,11 +74,11 @@ end
 
 -- The land a cell belongs to, and the number of its world on that land's map
 -- (nil indoors, and in places the map doesn't cover, like Pale Pass).
--- An outdoor world NGLA has no map for gives nil, nil.
+-- An outdoor world NGLA has no map for gives nil, nil; so does Morrowind without a map.
 function M.of(cell)
     local id = cell.isExterior and cell.worldSpaceId or cell.id
     local s = tostring(id):lower()
-    if not s:find('formid', 1, true) then return M.morrowind, cell.isExterior and 1 or nil end
+    if not s:find('formid', 1, true) then return M.morrowind, M.morrowind and cell.isExterior and 1 or nil end
     if cell.isExterior and worldOf[s] then return worldOf[s][1], worldOf[s][2] end
     local n = formNumber(s)
     return n and masterOf[math.floor(n / 0x1000000)] or nil, nil
